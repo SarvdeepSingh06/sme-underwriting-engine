@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
@@ -224,6 +225,140 @@ def bulk_insert_gstr_monthly_summary(
     )
     inserted_ids = db.execute(stmt, params).fetchall()
     return len(inserted_ids)
+
+
+def get_bank_transactions(db: Session, application_id: UUID) -> list[dict[str, Any]]:
+    """Fetch bank transactions ordered chronologically for an application."""
+    stmt = text(
+        """
+        SELECT
+            id, application_id, txn_date, narration, debit, credit, running_balance,
+            category, categorized_by, counterparty_name, is_bounce, row_hash
+        FROM bank_transactions
+        WHERE application_id = :application_id
+        ORDER BY txn_date ASC, id ASC
+        """
+    )
+    rows = db.execute(stmt, {"application_id": application_id}).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def get_gstr1_sales(db: Session, application_id: UUID) -> list[dict[str, Any]]:
+    """Fetch GSTR-1 invoice sales ordered by invoice date for an application."""
+    stmt = text(
+        """
+        SELECT
+            id, application_id, return_period, buyer_gstin, buyer_name,
+            invoice_number, invoice_date, taxable_value, tax_amount, row_hash
+        FROM gstr1_sales
+        WHERE application_id = :application_id
+        ORDER BY invoice_date ASC, id ASC
+        """
+    )
+    rows = db.execute(stmt, {"application_id": application_id}).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def get_gstr_monthly_summary(db: Session, application_id: UUID) -> list[dict[str, Any]]:
+    """Fetch GSTR-2B/3B monthly summaries ordered by return period for an application."""
+    stmt = text(
+        """
+        SELECT
+            id, application_id, return_period, gstr3b_turnover, gstr2b_itc_available,
+            gstr3b_itc_claimed, tax_paid_itc, tax_paid_cash, due_date, actual_filing_date
+        FROM gstr_monthly_summary
+        WHERE application_id = :application_id
+        ORDER BY return_period ASC
+        """
+    )
+    rows = db.execute(stmt, {"application_id": application_id}).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def create_underwriting_run(
+    db: Session,
+    application_id: UUID,
+    policy_snapshot: dict[str, Any],
+    computed_metrics: dict[str, Any],
+    rule_flags: list[dict[str, Any]],
+    overall_decision: str,
+    cam_memo: dict[str, Any] | None = None,
+    llm_model: str | None = None,
+    prompt_version: str | None = None,
+) -> dict[str, Any]:
+    """Persist an immutable underwriting run snapshot and return the inserted row."""
+    stmt = text(
+        """
+        INSERT INTO underwriting_runs (
+            application_id, policy_snapshot, computed_metrics, rule_flags,
+            overall_decision, cam_memo, llm_model, prompt_version
+        )
+        VALUES (
+            :application_id,
+            CAST(:policy_snapshot AS JSONB),
+            CAST(:computed_metrics AS JSONB),
+            CAST(:rule_flags AS JSONB),
+            :overall_decision,
+            CAST(:cam_memo AS JSONB),
+            :llm_model,
+            :prompt_version
+        )
+        RETURNING
+            id, application_id, policy_snapshot, computed_metrics, rule_flags,
+            overall_decision, cam_memo, llm_model, prompt_version, created_at
+        """
+    )
+    row = (
+        db.execute(
+            stmt,
+            {
+                "application_id": application_id,
+                "policy_snapshot": json.dumps(policy_snapshot),
+                "computed_metrics": json.dumps(computed_metrics),
+                "rule_flags": json.dumps(rule_flags),
+                "overall_decision": overall_decision,
+                "cam_memo": json.dumps(cam_memo) if cam_memo is not None else None,
+                "llm_model": llm_model,
+                "prompt_version": prompt_version,
+            },
+        )
+        .mappings()
+        .one()
+    )
+    return dict(row)
+
+
+def get_underwriting_runs(db: Session, application_id: UUID) -> list[dict[str, Any]]:
+    """Fetch all underwriting runs for an application (newest first)."""
+    stmt = text(
+        """
+        SELECT
+            id, application_id, policy_snapshot, computed_metrics, rule_flags,
+            overall_decision, cam_memo, llm_model, prompt_version, created_at
+        FROM underwriting_runs
+        WHERE application_id = :application_id
+        ORDER BY created_at DESC, id DESC
+        """
+    )
+    rows = db.execute(stmt, {"application_id": application_id}).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def get_latest_underwriting_run(db: Session, application_id: UUID) -> dict[str, Any] | None:
+    """Fetch the most recent underwriting run for an application."""
+    stmt = text(
+        """
+        SELECT
+            id, application_id, policy_snapshot, computed_metrics, rule_flags,
+            overall_decision, cam_memo, llm_model, prompt_version, created_at
+        FROM underwriting_runs
+        WHERE application_id = :application_id
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+        """
+    )
+    row = db.execute(stmt, {"application_id": application_id}).mappings().first()
+    return dict(row) if row is not None else None
 
 
 def delete_application_and_orphan_borrower(db: Session, application_id: UUID) -> None:

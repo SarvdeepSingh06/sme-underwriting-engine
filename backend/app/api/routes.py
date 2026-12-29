@@ -17,12 +17,20 @@ from app.schemas.ingestion import (
     CreateApplicationResponse,
     IngestResponse,
 )
+from app.schemas.underwriting import UnderwritingRunResponse
 from app.services.ingestion import (
     ApplicationNotFoundError,
     InvalidCSVError,
     create_application,
     get_application_summary,
     ingest_application_csvs,
+)
+from app.services.underwriting import (
+    InsufficientDataError,
+    RunNotFoundError,
+    get_latest_underwriting_run,
+    list_underwriting_runs,
+    run_underwriting,
 )
 
 router = APIRouter()
@@ -101,4 +109,54 @@ def get_application_route(
     try:
         return get_application_summary(db, application_id)
     except ApplicationNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post(
+    "/applications/{application_id}/underwrite",
+    response_model=UnderwritingRunResponse,
+    status_code=status.HTTP_200_OK,
+)
+def underwrite_application_route(
+    application_id: UUID,
+    db: Session = Depends(get_db),
+) -> UnderwritingRunResponse:
+    """Run deterministic cash-flow & GST underwriting and persist an immutable snapshot."""
+    try:
+        return run_underwriting(db, application_id)
+    except ApplicationNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except InsufficientDataError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get(
+    "/applications/{application_id}/runs",
+    response_model=list[UnderwritingRunResponse],
+    status_code=status.HTTP_200_OK,
+)
+def list_runs_route(
+    application_id: UUID,
+    db: Session = Depends(get_db),
+) -> list[UnderwritingRunResponse]:
+    """List persisted underwriting runs for an application (newest first)."""
+    try:
+        return list_underwriting_runs(db, application_id)
+    except ApplicationNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get(
+    "/applications/{application_id}/runs/latest",
+    response_model=UnderwritingRunResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_latest_run_route(
+    application_id: UUID,
+    db: Session = Depends(get_db),
+) -> UnderwritingRunResponse:
+    """Return the latest persisted underwriting run for an application."""
+    try:
+        return get_latest_underwriting_run(db, application_id)
+    except (ApplicationNotFoundError, RunNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
