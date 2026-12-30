@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
-from app.config import load_default_policy, normalize_database_url
+from app.config import load_default_policy, normalize_database_url, parse_cors_origins
 from app.db.session import get_db
 from app.main import app
 
@@ -66,3 +66,11 @@ def test_default_policy_loads_without_floats() -> None:
     for section in ("hard_knockouts", "refer_thresholds"):
         for value in policy[section].values():
             assert not isinstance(value, float)
+
+
+def test_parse_cors_origins_env_and_default() -> None:
+    assert parse_cors_origins(None) == ("http://localhost:5173", "http://127.0.0.1:5173")
+    assert parse_cors_origins("  http://localhost:5173 , http://127.0.0.1:5173 , ") == (
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    )
