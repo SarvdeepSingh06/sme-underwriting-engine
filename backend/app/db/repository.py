@@ -361,6 +361,66 @@ def get_latest_underwriting_run(db: Session, application_id: UUID) -> dict[str, 
     return dict(row) if row is not None else None
 
 
+def get_underwriting_run_by_id(
+    db: Session,
+    application_id: UUID,
+    run_id: UUID,
+) -> dict[str, Any] | None:
+    """Fetch a specific underwriting run scoped to the given application_id."""
+    stmt = text(
+        """
+        SELECT
+            id, application_id, policy_snapshot, computed_metrics, rule_flags,
+            overall_decision, cam_memo, llm_model, prompt_version, created_at
+        FROM underwriting_runs
+        WHERE id = :run_id AND application_id = :application_id
+        """
+    )
+    row = (
+        db.execute(stmt, {"run_id": run_id, "application_id": application_id})
+        .mappings()
+        .first()
+    )
+    return dict(row) if row is not None else None
+
+
+def update_underwriting_run_memo(
+    db: Session,
+    run_id: UUID,
+    cam_memo: dict[str, Any],
+    llm_model: str,
+    prompt_version: str,
+) -> dict[str, Any] | None:
+    """Persist a generated Credit Assessment Memo snapshot onto an existing underwriting run."""
+    stmt = text(
+        """
+        UPDATE underwriting_runs
+        SET
+            cam_memo = CAST(:cam_memo AS JSONB),
+            llm_model = :llm_model,
+            prompt_version = :prompt_version
+        WHERE id = :run_id
+        RETURNING
+            id, application_id, policy_snapshot, computed_metrics, rule_flags,
+            overall_decision, cam_memo, llm_model, prompt_version, created_at
+        """
+    )
+    row = (
+        db.execute(
+            stmt,
+            {
+                "run_id": run_id,
+                "cam_memo": json.dumps(cam_memo),
+                "llm_model": llm_model,
+                "prompt_version": prompt_version,
+            },
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row is not None else None
+
+
 def delete_application_and_orphan_borrower(db: Session, application_id: UUID) -> None:
     """Delete an application (cascading child rows) and remove its borrower if orphaned."""
     row = db.execute(

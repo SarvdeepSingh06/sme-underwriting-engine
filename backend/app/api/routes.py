@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -17,6 +17,7 @@ from app.schemas.ingestion import (
     CreateApplicationResponse,
     IngestResponse,
 )
+from app.schemas.memo import CreditMemoResponse
 from app.schemas.underwriting import UnderwritingRunResponse
 from app.services.ingestion import (
     ApplicationNotFoundError,
@@ -24,6 +25,12 @@ from app.services.ingestion import (
     create_application,
     get_application_summary,
     ingest_application_csvs,
+)
+from app.services.memo import (
+    MemoConfigError,
+    MemoGenerationError,
+    MemoGenerator,
+    generate_credit_memo,
 )
 from app.services.underwriting import (
     InsufficientDataError,
@@ -34,6 +41,11 @@ from app.services.underwriting import (
 )
 
 router = APIRouter()
+
+
+def get_memo_generator() -> MemoGenerator | None:
+    """Dependency hook allowing tests to inject an offline memo generator callable."""
+    return None
 
 
 class HealthResponse(BaseModel):
@@ -160,3 +172,30 @@ def get_latest_run_route(
         return get_latest_underwriting_run(db, application_id)
     except (ApplicationNotFoundError, RunNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post(
+    "/applications/{application_id}/memo",
+    response_model=CreditMemoResponse,
+    status_code=status.HTTP_200_OK,
+)
+def generate_memo_route(
+    application_id: UUID,
+    run_id: UUID | None = Query(default=None),
+    db: Session = Depends(get_db),
+    generator: MemoGenerator | None = Depends(get_memo_generator),
+) -> CreditMemoResponse:
+    """Generate, validate, ground-check, and persist a Credit Assessment Memo for a run."""
+    try:
+        return generate_credit_memo(
+            db=db,
+            application_id=application_id,
+            run_id=run_id,
+            generator=generator,
+        )
+    except (ApplicationNotFoundError, RunNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except MemoConfigError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except MemoGenerationError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
