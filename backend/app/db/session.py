@@ -5,16 +5,23 @@ from __future__ import annotations
 from collections.abc import Generator
 
 from sqlalchemy import create_engine
+from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
 
-engine = create_engine(
-    settings.database_url,
-    pool_size=5,
-    max_overflow=5,
-    pool_pre_ping=True,
-)
+if str(settings.database_url).startswith(("postgresql", "postgres")):
+    engine = create_engine(
+        settings.database_url,
+        poolclass=NullPool,
+        pool_pre_ping=True,
+        connect_args={"prepare_threshold": None},
+    )
+else:
+    engine = create_engine(
+        settings.database_url,
+        pool_pre_ping=True,
+    )
 
 SessionLocal = sessionmaker(
     bind=engine,
